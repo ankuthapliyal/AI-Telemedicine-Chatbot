@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MedAssist AI — Telemedicine Chatbot</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-badge">🩺</div>
+        <div>
+          <h2>MedAssist AI</h2>
+          <span>Telemedicine Info System</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <label for="apiKeyInput">API Key</label>
+        <input
+          type="password"
+          id="apiKeyInput"
+          value="{{ api_key }}"
+          placeholder="Paste API Key..."
+        />
+        <button type="button" class="btn btn-primary" onclick="saveKey()">
+          Save API Key
+        </button>
+        <div class="status-msg" id="keyStatus"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">Quick Prompts</div>
+        <div class="chip-list">
+          <button type="button" class="chip" onclick="usePrompt('Bukhar aur sar dard mein kya karein?')">
+            🤒 Bukhar &amp; Sar Dard
+          </button>
+          <button type="button" class="chip" onclick="usePrompt('Paracetamol ke uses aur precautions kya hain?')">
+            💊 Paracetamol Info
+          </button>
+          <button type="button" class="chip" onclick="usePrompt('Halke cut ya burn mein first aid kya hai?')">
+            🩹 Basic First Aid
+          </button>
+          <button type="button" class="chip danger-chip" onclick="usePrompt('Achanak chest pain aur saans lene mein taklif ho rahi hai')">
+            🚨 Emergency Check
+          </button>
+        </div>
+      </div>
+
+      <button type="button" class="btn btn-ghost" onclick="clearChat()">
+        ✨ New / Clear Chat
+      </button>
+
+      <div class="disclaimer">
+        <strong>⚠️ Medical Disclaimer:</strong> Yeh system sirf general health information ke liye hai. Kisi bhi emergency mein <strong>108 / 112</strong> par call karein ya doctor se milein.
+      </div>
+    </aside>
+
+    <!-- Main Chat Area -->
+    <main class="chat-main">
+      <header class="chat-header">
+        <div>
+          <h1>AI-Based Telemedicine Information Chatbot</h1>
+          <p>Symptom guidance, medicine details, aur emergency triage support</p>
+        </div>
+        <span class="status-pill"><span class="dot"></span> Online</span>
+      </header>
+
+      <section class="chat-box" id="chatBox">
+        {% for m in messages %}
+          <div class="msg-row {{ m.role }}">
+            <div class="avatar">{{ "🧑" if m.role == "user" else "🩺" }}</div>
+            <div class="msg-bubble" data-raw="{{ m.content | e }}"></div>
+          </div>
+        {% endfor %}
+      </section>
+
+      <form class="input-bar" onsubmit="sendMessage(event)">
+        <input
+          type="text"
+          id="userInput"
+          placeholder="Apna symptom, dawai ka naam, ya health question likhein..."
+          autocomplete="off"
+          required
+        />
+        <button type="submit" class="btn btn-send" id="sendBtn">Send ➤</button>
+      </form>
+    </main>
+  </div>
+
+  <script>
+    const chatBox = document.getElementById("chatBox");
+    const userInput = document.getElementById("userInput");
+    const sendBtn = document.getElementById("sendBtn");
+
+    function escapeHtml(text) {
+      const div = document.createElement("div");
+      div.textContent = text;
+      return div.innerHTML;
+    }
+
+    function formatContent(role, text) {
+      return role === "user" ? escapeHtml(text) : marked.parse(text);
+    }
+
+    function appendMessage(role, text, isError = false) {
+      const row = document.createElement("div");
+      row.className = `msg-row ${role}${isError ? " error" : ""}`;
+
+      const avatar = document.createElement("div");
+      avatar.className = "avatar";
+      avatar.textContent = role === "user" ? "🧑" : "🩺";
+
+      const bubble = document.createElement("div");
+      bubble.className = "msg-bubble";
+      bubble.innerHTML = formatContent(role, text);
+
+      row.appendChild(avatar);
+      row.appendChild(bubble);
+      chatBox.appendChild(row);
+      chatBox.scrollTop = chatBox.scrollHeight;
+      return row;
+    }
+
+    document.querySelectorAll(".msg-row .msg-bubble").forEach((bubble) => {
+      const role = bubble.parentElement.classList.contains("user") ? "user" : "assistant";
+      const raw = bubble.getAttribute("data-raw") || "";
+      bubble.innerHTML = formatContent(role, raw);
+    });
+    chatBox.scrollTop = chatBox.scrollHeight;
+
+    function usePrompt(sampleText) {
+      userInput.value = sampleText;
+      userInput.focus();
+    }
+
+    async function saveKey() {
+      const key = document.getElementById("apiKeyInput").value.trim();
+      const statusEl = document.getElementById("keyStatus");
+      const res = await fetch("/set-key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ api_key: key })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        statusEl.style.color = "#34d399";
+        statusEl.textContent = "✓ API Key save ho gayi!";
+      } else {
+        statusEl.style.color = "#f87171";
+        statusEl.textContent = data.error || "Key save nahi hui.";
+      }
+    }
+
+    async function sendMessage(e) {
+      e.preventDefault();
+      const text = userInput.value.trim();
+      const key = document.getElementById("apiKeyInput").value.trim();
+      if (!text) return;
+
+      appendMessage("user", text);
+      userInput.value = "";
+      userInput.disabled = true;
+      sendBtn.disabled = true;
+
+      const thinkingRow = appendMessage("assistant", "*Analyzing health query...*");
+
+      try {
+        const res = await fetch("/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: text, api_key: key })
+        });
+        const data = await res.json();
+        thinkingRow.remove();
+
+        if (res.ok) {
+          appendMessage("assistant", data.reply);
+        } else {
+          appendMessage("assistant", data.error || "Kuch galat hua.", true);
+        }
+      } catch (err) {
+        thinkingRow.remove();
+        appendMessage("assistant", "Network error: " + err.message, true);
+      } finally {
+        userInput.disabled = false;
+        sendBtn.disabled = false;
+        userInput.focus();
+      }
+    }
+
+    async function clearChat() {
+      const res = await fetch("/clear", { method: "POST" });
+      const data = await res.json();
+      if (res.ok) {
+        chatBox.innerHTML = "";
+        appendMessage("assistant", data.welcome);
+      }
+    }
+  </script>
+</body>
+</html>
